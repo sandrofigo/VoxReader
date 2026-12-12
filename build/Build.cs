@@ -117,8 +117,7 @@ partial class Build
         });
 
     Step PublishGitHubRelease => _ => _
-        .DependsOn(Pack)
-        .Triggers(PublishPackageToGithub, PublishPackageToNuGet)
+        .DependsOn(PublishPackageToGithub, PublishPackageToNuGet)
         .Executes(() =>
         {
             SemanticVersion? version = GetVersionTagOnCurrentCommit();
@@ -142,6 +141,7 @@ partial class Build
         });
 
     Step PublishPackageToGithub => _ => _
+        .DependsOn(Pack)
         .Executes(() =>
         {
             foreach (AbsolutePath file in PublishDirectory.GlobFiles("*.nupkg"))
@@ -154,6 +154,7 @@ partial class Build
         });
 
     Step PublishPackageToNuGet => _ => _
+        .DependsOn(Pack)
         .Requires(() => NuGetApiKey)
         .Executes(() =>
         {
