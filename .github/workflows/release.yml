@@ -10,6 +10,7 @@ permissions:
   actions: read
   checks: write
   packages: write
+  id-token: write # Required for NuGet trusted publishing (OIDC)
 
 jobs:
   build:
@@ -20,10 +21,15 @@ jobs:
         with:
           fetch-depth: 0
           lfs: true
+      - name: NuGet login (OIDC → temporary API key)
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
       - name: Run './build.sh PublishGitHubRelease'
         run: ./build.sh PublishGitHubRelease
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Test Report
         uses: dorny/test-reporter@v3
