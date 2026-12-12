@@ -1,6 +1,6 @@
 # VoxReader
 
-[![logo](https://raw.githubusercontent.com/sandrofigo/VoxReader/refs/heads/develop/images/icon.png)](https://github.com/sandrofigo/VoxReader)
+[![logo](https://raw.githubusercontent.com/sandrofigo/VoxReader/refs/heads/main/images/icon.png)](https://github.com/sandrofigo/VoxReader)
 
 [![latest](https://img.shields.io/nuget/v/VoxReader)](https://www.nuget.org/packages/VoxReader/)
 [![openupm](https://img.shields.io/npm/v/com.sandrofigo.voxreader?label=openupm&registry_uri=https://package.openupm.com)](https://openupm.com/packages/com.sandrofigo.voxreader/)
