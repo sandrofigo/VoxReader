@@ -1,6 +1,6 @@
 {
     "name": "com.sandrofigo.voxreader",
-    "version": "5.0.7",
+    "version": "5.0.8",
     "displayName": "VoxReader",
     "description": "A C# library to read .vox files created with MagicaVoxel",
     "documentationUrl": "https://github.com/sandrofigo/VoxReader",
