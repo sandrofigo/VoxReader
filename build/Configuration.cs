@@ -1,14 +1,5 @@
-using System.ComponentModel;
-using Nuke.Common.Tooling;
-
-[TypeConverter(typeof(TypeConverter<Configuration>))]
-public class Configuration : Enumeration
+sealed class Configuration(string value) : Enumeration<Configuration, string>(value)
 {
-    public static Configuration Debug = new Configuration { Value = nameof(Debug) };
-    public static Configuration Release = new Configuration { Value = nameof(Release) };
-
-    public static implicit operator string(Configuration configuration)
-    {
-        return configuration.Value;
-    }
+    public static readonly Configuration Debug = new(nameof(Debug));
+    public static readonly Configuration Release = new(nameof(Release));
 }

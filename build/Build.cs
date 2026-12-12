@@ -1,56 +1,37 @@
-using System;
-using System.IO;
-using System.Linq;
-using KeepAChangelog.IO;
-using Microsoft.AspNetCore.StaticFiles;
+using System.Text.Json;
 using NuGet.Versioning;
-using Nuke.Common;
-using Nuke.Common.CI.GitHubActions;
-using Nuke.Common.Execution;
-using Nuke.Common.Git;
-using Nuke.Common.IO;
-using Nuke.Common.ProjectModel;
-using Nuke.Common.Tooling;
-using Nuke.Common.Tools.DotNet;
-using Nuke.Common.Tools.GitHub;
-using Nuke.Common.Utilities.Collections;
-using Octokit;
-using Serilog;
-using static Nuke.Common.IO.FileSystemTasks;
-using static Nuke.Common.IO.PathConstruction;
-using Release = Octokit.Release;
 
-class Build : NukeBuild
+[Entry(nameof(Test))]
+partial class Build
 {
-    public static int Main() => Execute<Build>(x => x.Test);
+    [Parameter("Configuration to build - Default is 'Debug' (local) or 'Release' (CI)")]
+    Configuration Configuration = IsLocalBuild ? Configuration.Debug : Configuration.Release;
 
-    [Parameter("Configuration to build - Default is 'Debug' (local) or 'Release' (server)")] readonly Configuration Configuration = IsLocalBuild ? Configuration.Debug : Configuration.Release;
+    [Parameter("NuGet API Key")]
+    string? NuGetApiKey;
 
-    [Parameter("NuGet API Key"), Secret] readonly string NuGetApiKey;
+    [Parameter]
+    Solution Solution;
 
-    [Solution(GenerateProjects = true)] readonly Solution Solution;
+    AbsolutePath PublishDirectory => RootDirectory / "publish";
 
-    readonly AbsolutePath PublishDirectory = Path.Combine(RootDirectory, "publish");
+    Project VoxReaderProject => Solution.GetProject("VoxReader");
 
-    [GitRepository] readonly GitRepository GitRepository;
-
-    Target Validate => _ => _
+    Step Validate => _ => _
         .Executes(() =>
         {
-            Changelog changelog = Changelog.FromFile(RootDirectory / "CHANGELOG.md");
-
-            var latestChangelogRelease = changelog.Releases.Where(r => r.IsReleased).OrderByDescending(r => r.Version).First();
+            ChangelogRelease latestChangelogRelease = Changelog.Read().Releases
+                .OrderByDescending(r => SemanticVersion.Parse(r.Version))
+                .First();
             SemanticVersion latestChangelogReleaseVersion = SemanticVersion.Parse(latestChangelogRelease.Version);
 
-            SemanticVersion versionInUnityPackageFile = Helper.GetVersionFromUnityPackageFile(Solution.VoxReader.Directory / "package.json");
+            SemanticVersion versionInUnityPackageFile = GetVersionFromUnityPackageFile(VoxReaderProject.Directory / "package.json");
 
             Assert.True(latestChangelogReleaseVersion == versionInUnityPackageFile,
                 $"The latest version '{latestChangelogReleaseVersion}' in the changelog file does not match the version '{versionInUnityPackageFile}' in the Unity package file!");
 
-            if (GitRepository.CurrentCommitHasVersionTag())
+            if (GetVersionTagOnCurrentCommit() is { } versionTag)
             {
-                SemanticVersion versionTag = GitRepository.GetLatestVersionTagOnCurrentCommit();
-
                 Assert.True(latestChangelogReleaseVersion == versionTag,
                     $"Latest version '{latestChangelogReleaseVersion}' in the changelog file does not match the version tag '{versionTag}'!");
 
@@ -59,166 +40,177 @@ class Build : NukeBuild
             }
 
             // Verify that all files and directories have a Unity meta file (if the meta file is missing the file will be ignored when imported into Unity)
-            Helper.AssertThatUnityMetaFilesExist(Solution.VoxReader.Directory, p =>
-                p.StartsWith(Solution.VoxReader.Directory / "bin")
-                || p.StartsWith(Solution.VoxReader.Directory / "obj")
+            AbsolutePath directory = VoxReaderProject.Directory;
+            AssertThatUnityMetaFilesExist(directory, p =>
+                p.ToString().StartsWith(directory / "bin")
+                || p.ToString().StartsWith(directory / "obj")
             );
         });
 
-    Target Clean => _ => _
+    Step Clean => _ => _
         .DependsOn(Validate)
         .Executes(() =>
         {
             PublishDirectory.CreateOrCleanDirectory();
-            DotNetTasks.DotNetClean(s => s
-                .SetProject(Solution));
+            DotNet.Clean(s => s.Solution(Solution));
         });
 
-    Target Restore => _ => _
+    Step Restore => _ => _
         .DependsOn(Clean)
         .Executes(() =>
         {
-            DotNetTasks.DotNetRestore(s => s
-                .SetProjectFile(Solution));
+            DotNet.Restore(s => s.Solution(Solution));
         });
 
-    Target Compile => _ => _
+    Step Compile => _ => _
         .DependsOn(Restore)
         .Executes(() =>
         {
-            DotNetBuildSettings settings = new DotNetBuildSettings()
-                .SetProjectFile(Solution)
-                .SetConfiguration(Configuration)
-                .EnableNoRestore();
+            var settings = new DotNetBuildSettings()
+                .Solution(Solution)
+                .Configuration(Configuration)
+                .NoRestore();
 
-            if (IsServerBuild)
-                settings = settings.EnableContinuousIntegrationBuild();
+            if (IsCIBuild)
+                settings = settings.ContinuousIntegrationBuild();
 
-            if (GitRepository.CurrentCommitHasVersionTag())
+            if (GetVersionTagOnCurrentCommit() is { } version)
             {
-                SemanticVersion version = GitRepository.GetLatestVersionTagOnCurrentCommit();
-
                 settings = settings
-                    .SetVersion(version.ToString())
-                    .SetAssemblyVersion($"{version.Major}.0.0.0") // See https://learn.microsoft.com/en-us/dotnet/standard/library-guidance/versioning
-                    .SetInformationalVersion(version.ToString())
-                    .SetFileVersion(version.ToString())
-                    .SetCopyright($"Copyright {DateTime.UtcNow.Year} (c) Sandro Figo");
+                    .Version(version.ToString())
+                    .AssemblyVersion($"{version.Major}.0.0.0") // See https://learn.microsoft.com/en-us/dotnet/standard/library-guidance/versioning
+                    .InformationalVersion(version.ToString())
+                    .FileVersion(version.ToString())
+                    .Copyright($"Copyright {DateTime.UtcNow.Year} (c) Sandro Figo");
             }
 
-            DotNetTasks.DotNetBuild(settings);
+            DotNet.Build(settings);
         });
 
-    Target Test => _ => _
+    Step Test => _ => _
         .DependsOn(Compile)
         .Executes(() =>
         {
-            DotNetTasks.DotNetTest(s => s
-                .SetProjectFile(Solution)
-                .SetConfiguration(Configuration)
-                .SetLoggers("trx;logfilename=test-results.trx")
-                .EnableNoRestore()
-                .EnableNoBuild());
+            DotNet.Test(s => s
+                .Configuration(Configuration)
+                .NoRestore()
+                .NoBuild()
+                .WithArguments(Solution, "--logger", "trx;logfilename=test-results.trx"));
         });
 
-    Target Pack => _ => _
+    Step Pack => _ => _
         .DependsOn(Test)
-        .OnlyWhenStatic(() => GitRepository.CurrentCommitHasVersionTag())
-        .Produces(PublishDirectory / "*.nupkg")
+        .OnlyWhen(() => GetVersionTagOnCurrentCommit() is not null)
         .Executes(() =>
         {
-            SemanticVersion version = GitRepository.GetLatestVersionTagOnCurrentCommit();
+            SemanticVersion version = GetVersionTagOnCurrentCommit()!;
 
             Log.Information("Version: {Version}", version);
 
-            DotNetTasks.DotNetPack(s => s
-                .SetProject(Solution.VoxReader)
-                .SetConfiguration(Configuration)
-                .SetOutputDirectory(PublishDirectory)
-                .SetVersion(version.ToString())
-                .EnableNoRestore()
-                .EnableNoBuild());
+            DotNet.Pack(s => s
+                .Project(VoxReaderProject)
+                .Configuration(Configuration)
+                .Output(PublishDirectory)
+                .Version(version.ToString())
+                .NoRestore()
+                .NoBuild());
         });
 
-    Target PublishGitHubRelease => _ => _
-        .Consumes(Pack)
+    Step PublishGitHubRelease => _ => _
         .DependsOn(Pack)
         .Triggers(PublishPackageToGithub, PublishPackageToNuGet)
-        .Executes(async () =>
+        .Executes(() =>
         {
-            GitHubTasks.GitHubClient = new GitHubClient(new ProductHeaderValue("VoxReader"))
-            {
-                Credentials = new Credentials(GitHubActions.Instance.Token)
-            };
+            SemanticVersion? version = GetVersionTagOnCurrentCommit();
+            Assert.NotNull(version, "The current commit has no valid version tag!");
 
-            string owner = GitRepository.GetGitHubOwner();
-            string name = GitRepository.GetGitHubName();
+            ChangelogRelease? changelogRelease = Changelog.Read().Releases.FirstOrDefault(r => r.Version == version!.ToString());
+            Assert.NotNull(changelogRelease, "Could not find a changelog release that matches the version tag!");
 
-            SemanticVersion version = GitRepository.GetLatestVersionTagOnCurrentCommit();
-
-            Changelog changelog = Changelog.FromFile(RootDirectory / "CHANGELOG.md");
-
-            var changelogRelease = changelog.Releases.FirstOrDefault(r => r.Version == version.ToString());
-            if (changelogRelease == null)
-                Assert.Fail("Could not find a changelog release that matches the version tag!");
-
-            var newRelease = new NewRelease($"v{version}")
-            {
-                Draft = true,
-                Name = $"v{version}",
-                Prerelease = version.IsPrerelease,
-                Body = changelogRelease.ToString()
-            };
-
-            Release createdRelease = await GitHubTasks.GitHubClient.Repository.Release.Create(owner, name, newRelease);
-
-            foreach (AbsolutePath file in PublishDirectory.GlobFiles("*.nupkg"))
-            {
-                await using FileStream fileStream = File.OpenRead(file);
-
-                if (!new FileExtensionContentTypeProvider().TryGetContentType(file, out string contentType))
+            var release = new GitHubRelease
                 {
-                    contentType = "application/octet-stream";
+                    Tag = $"v{version}",
+                    Name = $"v{version}",
+                    Prerelease = version!.IsPrerelease,
+                    Notes = changelogRelease!.Notes
                 }
+                .AddAssets(PublishDirectory.GlobFiles("*.nupkg"));
 
-                var assetUpload = new ReleaseAssetUpload
-                {
-                    FileName = file.Name,
-                    ContentType = contentType,
-                    RawData = fileStream
-                };
+            GitHubReleases.CreateOrUpdate(release);
 
-                await GitHubTasks.GitHubClient.Repository.Release.UploadAsset(createdRelease, assetUpload);
-            }
-
-            await GitHubTasks.GitHubClient.Repository.Release.Edit(owner, name, createdRelease.Id, new ReleaseUpdate { Draft = false });
+            Log.Information("Released {Url}", release.Url);
         });
 
-    Target PublishPackageToGithub => _ => _
+    Step PublishPackageToGithub => _ => _
         .Executes(() =>
         {
             foreach (AbsolutePath file in PublishDirectory.GlobFiles("*.nupkg"))
             {
-                DotNetTasks.DotNetNuGetPush(s => s
-                    .SetTargetPath(file)
-                    .SetSource($"https://nuget.pkg.github.com/{GitHubActions.Instance.RepositoryOwner}/index.json")
-                    .SetApiKey(GitHubActions.Instance.Token)
-                    .EnableSkipDuplicate()
-                );
+                DotNet.NuGetPush(file, s => s
+                    .Source($"https://nuget.pkg.github.com/{GitHubActions.RepositoryOwner}/index.json")
+                    .ApiKey(GitHubActions.Token!)
+                    .SkipDuplicate());
             }
         });
 
-    Target PublishPackageToNuGet => _ => _
+    Step PublishPackageToNuGet => _ => _
+        .Requires(() => NuGetApiKey)
         .Executes(() =>
         {
             foreach (AbsolutePath file in PublishDirectory.GlobFiles("*.nupkg"))
             {
-                DotNetTasks.DotNetNuGetPush(s => s
-                    .SetTargetPath(file)
-                    .SetSource("https://api.nuget.org/v3/index.json")
-                    .SetApiKey(NuGetApiKey)
-                    .EnableSkipDuplicate()
-                );
+                DotNet.NuGetPush(file, s => s
+                    .Source("https://api.nuget.org/v3/index.json")
+                    .ApiKey(NuGetApiKey!)
+                    .SkipDuplicate());
             }
         });
+
+    /// <summary>
+    /// Returns the highest semantic version tag (e.g. v1.2.3) on the current commit, or null if there is none.
+    /// </summary>
+    static SemanticVersion? GetVersionTagOnCurrentCommit()
+    {
+        return Git.GetCurrentTags()
+            .Select(t => SemanticVersion.TryParse(t.TrimStart('v'), out SemanticVersion? v) ? v : null)
+            .OfType<SemanticVersion>()
+            .OrderByDescending(v => v)
+            .FirstOrDefault();
+    }
+
+    static SemanticVersion GetVersionFromUnityPackageFile(AbsolutePath file)
+    {
+        using JsonDocument packageFile = JsonDocument.Parse(file.ReadAllText());
+        return SemanticVersion.Parse(packageFile.RootElement.GetProperty("version").GetString()!);
+    }
+
+    /// <summary>
+    /// Checks recursively if all files and folders have a Unity meta file.
+    /// </summary>
+    /// <param name="directory">The directory to check.</param>
+    /// <param name="excludePredicate">All paths to check are passed to this function. Return TRUE to exclude the current path.</param>
+    static void AssertThatUnityMetaFilesExist(AbsolutePath directory, Func<AbsolutePath, bool>? excludePredicate = null)
+    {
+        Log.Information("Checking if all necessary Unity .meta files exist...");
+
+        var directories = directory.GlobDirectories("**").Where(d => d != directory);
+
+        foreach (AbsolutePath d in directories)
+        {
+            if (excludePredicate != null && excludePredicate(d))
+                continue;
+
+            Assert.True((d.Parent! / (d.Name + ".meta")).FileExists, $"The directory '{d}' does not have a Unity meta file!");
+        }
+
+        var files = directory.GlobFiles("**/*").Where(f => !f.ToString().EndsWith(".meta"));
+
+        foreach (AbsolutePath f in files)
+        {
+            if (excludePredicate != null && excludePredicate(f))
+                continue;
+
+            Assert.True((f.Parent! / (f.Name + ".meta")).FileExists, $"The file '{f}' does not have a Unity meta file!");
+        }
+    }
 }

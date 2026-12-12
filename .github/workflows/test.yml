@@ -21,7 +21,7 @@ permissions:
   checks: write
 
 jobs:
-  nuke-build:
+  build:
     name: Test
     runs-on: ubuntu-latest
     steps:
@@ -29,17 +29,8 @@ jobs:
         with:
           fetch-depth: 0
           lfs: true
-      - name: Cache .nuke/temp, ~/.nuget/packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            .nuke/temp
-            ~/.nuget/packages
-          key: ${{ runner.os }}-${{ hashFiles('**/global.json', '**/*.csproj') }}
-      - name: Run './build.cmd Test'
-        run: ./build.cmd Test
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run './build.sh Test'
+        run: ./build.sh Test
       - name: Test Report
         uses: dorny/test-reporter@v1
         if: always()

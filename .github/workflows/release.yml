@@ -12,7 +12,7 @@ permissions:
   packages: write
 
 jobs:
-  nuke-build:
+  build:
     name: Release
     runs-on: ubuntu-latest
     steps:
@@ -20,17 +20,10 @@ jobs:
         with:
           fetch-depth: 0
           lfs: true
-      - name: Cache .nuke/temp, ~/.nuget/packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            .nuke/temp
-            ~/.nuget/packages
-          key: ${{ runner.os }}-${{ hashFiles('**/global.json', '**/*.csproj') }}
-      - name: Run './build.cmd PublishGitHubRelease'
-        run: ./build.cmd PublishGitHubRelease
+      - name: Run './build.sh PublishGitHubRelease'
+        run: ./build.sh PublishGitHubRelease
         env:
-          NuGetApiKey: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Test Report
         uses: dorny/test-reporter@v1

@@ -1,11 +1,6 @@
 [*.cs]
-dotnet_style_qualification_for_field = false:warning
-dotnet_style_qualification_for_property = false:warning
-dotnet_style_qualification_for_method = false:warning
-dotnet_style_qualification_for_event = false:warning
-dotnet_style_require_accessibility_modifiers = never:warning
-
-csharp_style_expression_bodied_methods = true:silent
-csharp_style_expression_bodied_properties = true:warning
-csharp_style_expression_bodied_indexers = true:warning
-csharp_style_expression_bodied_accessors = true:warning
+dotnet_style_require_accessibility_modifiers = omit_if_default
+csharp_default_private_modifier = implicit
+resharper_all_underscore_local_parameter_name_highlighting = none
+resharper_member_can_be_made_static_local_highlighting = none
+resharper_csharp_naming_rule.private_instance_fields = AaBb, _+aaBb, aaBb

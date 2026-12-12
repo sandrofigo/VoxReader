@@ -1,67 +1,55 @@
-#!/usr/bin/env bash
+#!/usr/bin/env sh
+# Runs the baun build. Installs the .NET SDK into .baun/dotnet if it isn't installed.
+# Usage: ./build.sh [steps]
+set -eu
 
-bash --version 2>&1 | head -n 1
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
-set -eo pipefail
-SCRIPT_DIR=$(cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd)
+# The nearest .baun folder of this folder or its parents, which holds baun's files.
+BAUN_DIR="$SCRIPT_DIR/.baun"
+dir="$SCRIPT_DIR"
+while [ "$dir" != / ]; do
+    if [ -d "$dir/.baun" ]; then BAUN_DIR="$dir/.baun"; break; fi
+    dir=$(dirname "$dir")
+done
 
-###########################################################################
-# CONFIGURATION
-###########################################################################
+DOTNET_DIR="$BAUN_DIR/dotnet"
+DOTNET_CHANNEL="10.0"
+export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 
-BUILD_PROJECT_FILE="$SCRIPT_DIR/build/_build.csproj"
-TEMP_DIRECTORY="$SCRIPT_DIR//.nuke/temp"
-
-DOTNET_GLOBAL_FILE="$SCRIPT_DIR//global.json"
-DOTNET_INSTALL_URL="https://dot.net/v1/dotnet-install.sh"
-DOTNET_CHANNEL="STS"
-
-export DOTNET_CLI_TELEMETRY_OPTOUT=1
-export DOTNET_NOLOGO=1
-
-###########################################################################
-# EXECUTION
-###########################################################################
-
-function FirstJsonValue {
-    perl -nle 'print $1 if m{"'"$1"'": "([^"]+)",?}' <<< "${@:2}"
+# Whether the SDK that dotnet picks here, which follows global.json, is .NET 10 or later.
+has_sdk() {
+    version=$(cd "$SCRIPT_DIR" && dotnet --version 2> /dev/null) || return 1
+    [ "${version%%.*}" -ge 10 ] 2> /dev/null
 }
 
-# If dotnet CLI is installed globally and it matches requested version, use for execution
-if [ -x "$(command -v dotnet)" ] && dotnet --version &>/dev/null; then
-    export DOTNET_EXE="$(command -v dotnet)"
-else
-    # Download install script
-    DOTNET_INSTALL_FILE="$TEMP_DIRECTORY/dotnet-install.sh"
-    mkdir -p "$TEMP_DIRECTORY"
-    curl -Lsfo "$DOTNET_INSTALL_FILE" "$DOTNET_INSTALL_URL"
-    chmod +x "$DOTNET_INSTALL_FILE"
+# Whether global.json sets the version of the SDK.
+has_global_json_sdk() {
+    [ -f "$SCRIPT_DIR/global.json" ] &&
+        tr -d '\r' < "$SCRIPT_DIR/global.json" | awk '/"sdk"/,/}/' | grep -q '"version"'
+}
 
-    # If global.json exists, load expected version
-    if [[ -f "$DOTNET_GLOBAL_FILE" ]]; then
-        DOTNET_VERSION=$(FirstJsonValue "version" "$(cat "$DOTNET_GLOBAL_FILE")")
-        if [[ "$DOTNET_VERSION" == ""  ]]; then
-            unset DOTNET_VERSION
+if ! has_sdk; then
+    export DOTNET_ROOT="$DOTNET_DIR" PATH="$DOTNET_DIR:$PATH"
+    if ! has_sdk; then
+        mkdir -p "$DOTNET_DIR"
+        curl -sSfL https://dot.net/v1/dotnet-install.sh -o "$DOTNET_DIR/dotnet-install.sh"
+        if has_global_json_sdk; then
+            echo "Installing the .NET SDK of global.json into $DOTNET_DIR"
+            sh "$DOTNET_DIR/dotnet-install.sh" --jsonfile "$SCRIPT_DIR/global.json" --install-dir "$DOTNET_DIR" --no-path
+        else
+            echo "Installing the .NET $DOTNET_CHANNEL SDK into $DOTNET_DIR"
+            sh "$DOTNET_DIR/dotnet-install.sh" --channel "$DOTNET_CHANNEL" --install-dir "$DOTNET_DIR" --no-path
+        fi
+        if ! has_sdk; then
+            echo "The build needs the .NET SDK 10 or later, but global.json selects an older one." >&2
+            exit 1
         fi
     fi
-
-    # Install by channel or version
-    DOTNET_DIRECTORY="$TEMP_DIRECTORY/dotnet-unix"
-    if [[ -z ${DOTNET_VERSION+x} ]]; then
-        "$DOTNET_INSTALL_FILE" --install-dir "$DOTNET_DIRECTORY" --channel "$DOTNET_CHANNEL" --no-path
-    else
-        "$DOTNET_INSTALL_FILE" --install-dir "$DOTNET_DIRECTORY" --version "$DOTNET_VERSION" --no-path
-    fi
-    export DOTNET_EXE="$DOTNET_DIRECTORY/dotnet"
-    export PATH="$DOTNET_DIRECTORY:$PATH"
 fi
 
-echo "Microsoft (R) .NET SDK version $("$DOTNET_EXE" --version)"
-
-if [[ ! -z ${NUKE_ENTERPRISE_TOKEN+x} && "$NUKE_ENTERPRISE_TOKEN" != "" ]]; then
-    "$DOTNET_EXE" nuget remove source "nuke-enterprise" &>/dev/null || true
-    "$DOTNET_EXE" nuget add source "https://f.feedz.io/nuke/enterprise/nuget" --name "nuke-enterprise" --username "PAT" --password "$NUKE_ENTERPRISE_TOKEN" --store-password-in-clear-text &>/dev/null || true
+if [ -f "$SCRIPT_DIR/build/_build.csproj" ]; then
+    exec dotnet run --project "$SCRIPT_DIR/build" -- "$@"
+else
+    exec dotnet run --file "$SCRIPT_DIR/Build.cs" -- "$@"
 fi
-
-"$DOTNET_EXE" build "$BUILD_PROJECT_FILE" /nodeReuse:false /p:UseSharedCompilation=false -nologo -clp:NoSummary --verbosity quiet
-"$DOTNET_EXE" run --project "$BUILD_PROJECT_FILE" --no-build -- "$@"
